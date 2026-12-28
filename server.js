@@ -343,7 +343,6 @@ if (require.main === module) {
   const args = parseArgs(process.argv.slice(2));
   const server = makeServer({ maxBodyMb: args.maxBodyMb, maxMemMb: args.maxMemMb, timeoutSec: args.timeoutSec });
 
-  // never let a stray error kill the local server
   process.on('uncaughtException', (e) => {
     console.error('[vellum] uncaught exception:', e && e.message);
   });
@@ -357,4 +356,7 @@ if (require.main === module) {
   });
 }
 
-module.exports = { makeServer, parseArgs };
+const defaultServer = makeServer();
+defaultServer.makeServer = makeServer;
+defaultServer.parseArgs = parseArgs;
+module.exports = defaultServer;
