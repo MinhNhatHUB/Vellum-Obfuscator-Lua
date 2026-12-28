@@ -1,0 +1,27 @@
+{
+  "name": "vellum-obfuscator",
+  "version": "2.0.1",
+  "description": "Vellum Obfuscator v2.0 — polymorphic multi-layer Lua/Luau protection pipeline",
+  "main": "main.js",
+  "bin": {
+    "vellum": "main.js"
+  },
+  "scripts": {
+    "test": "node test/run.js",
+    "stress": "node test/stress.js 10",
+    "web": "node server.js"
+  },
+  "keywords": [
+    "lua",
+    "luau",
+    "obfuscator",
+    "protection",
+    "cfc",
+    "polymorphic"
+  ],
+  "license": "MIT",
+  "author": "MinhNhat",
+  "engines": {
+    "node": ">=16"
+  }
+}

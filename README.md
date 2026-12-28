@@ -1,0 +1,127 @@
+# Vellum Obfuscator v2.0
+
+Công cụ bảo vệ script Lua / Luau: đổi tên biến theo scope, mã hoá chuỗi theo ngữ cảnh,
+chia payload thành nhiều khối xáo trộn, làm phẳng luồng điều khiển (CFG flattening),
+kiểm tra toàn vẹn không dùng mốc thời gian, kèm chế độ chẩn đoán cho lúc phát triển.
+
+Không cần cài thư viện ngoài — chỉ cần Node.js 16+.
+
+---
+
+## 1. Ba mức bảo vệ
+
+| Mức | Tên | Lớp được bật |
+| --- | --- | --- |
+| `weak` | Yếu | đổi tên biến + mã hoá chuỗi (một bảng) + container 1 khối |
+| `normal` | Bình thường | + chuỗi chia nhiều bảng, container nhiều khối xáo trộn, checksum từng khối, opaque guard |
+| `strong` | Mạnh mẽ | + chuỗi giải mã theo từng hàm (lazy), CFG flattening, canary chống hook, kiểm tra hình dạng runtime |
+
+Mỗi mức là tập cha của mức dưới, nên chi phí chạy tăng theo bậc đã biết trước.
+
+## 2. Dùng CLI
+
+```bash
+node main.js script.lua                       # mặc định: strong, ra script.protected.lua
+node main.js script.lua out.lua --level normal
+node main.js script.lua out.lua --level strong --seed mybuild --stats
+node main.js script.lua out.lua --on-tamper silent
+node main.js script.lua out.lua --diag --manifest
+```
+
+Tuỳ chọn:
+
+```
+-o, --out <file>        tệp ra (mặc định <input>.protected.lua)
+    --level <name>      weak | normal | strong            (mặc định strong)
+    --seed <string>     build tái lập được (cùng seed + cùng input = cùng output)
+    --on-tamper <mode>  abort | silent | poison           (mặc định abort)
+    --diag              bản dev: lỗi có mã VE2-<MỨC>-CHK / -LOAD / -HOOK
+    --no-cff            tắt CFG flattening (khi cần chẩn đoán)
+    --manifest          ghi thêm <out>.build.json
+    --stats             in báo cáo các lớp
+    --target <name>     gợi ý cú pháp: lua51..lua55 | luau | luajit | fivem | glua
+    --watermark <text>  giữ để tương thích, bị bỏ qua (v2.0 không còn watermark)
+```
+
+Phản ứng khi bị can thiệp:
+
+- `abort` (mặc định): script dừng ngay, không in gì thêm.
+- `silent`: script im lặng, không chạy gì.
+- `poison`: script trả về dữ liệu rỗng thay vì chạy đúng.
+
+## 3. Web UI
+
+```bash
+npm run web            # hoặc: node server.js --port 8080
+```
+
+Mở `http://127.0.0.1:8080`. Kéo thả tệp `.lua` / `.luau` (hoặc dán code), chọn một trong
+ba mức **Yếu / Bình thường / Mạnh mẽ**, bấm **Bảo vệ script** → tải về `.protected.lua`.
+Phần "Tùy chọn nâng cao" có seed, chế độ phản ứng và chẩn đoán.
+
+Trang web chạy hoàn toàn cục bộ: script không được gửi đi đâu khác.
+
+API (nếu muốn gọi từ tool khác):
+
+```
+POST /api/protect   { code, level, seed?, onTamper?, diag?, filename? }
+                    -> { code, filename, stats, ms, manifest }
+GET  /api/info      -> phiên bản + danh sách mức
+```
+
+Giới hạn payload: 8 MB (đổi bằng `node server.js --max-body 12`). Mỗi lần bảo vệ chạy
+trong worker thread có trần bộ nhớ (`--max-mem 1024`, MB) và trần thời gian (`--timeout 300`,
+giây); quá ngưỡng thì API trả JSON lỗi rõ ràng (413 / 507 / 504) chứ không làm chết server.
+Mọi phản hồi của `/api/*` luôn là JSON — kể cả khi lỗi.
+
+Nếu trên trang web hiện lỗi kết nối: kiểm tra cửa sổ đang chạy `npm run web` còn mở không,
+rồi tải lại trang. Tệp vượt 8 MB sẽ được báo ngay trước khi gửi lên server.
+
+## 4. Kiểm thử
+
+```bash
+npm test                     # parity + đa hình + chống can thiệp + manifest
+node test/stress.js 10       # 10 seed mỗi fixture × mỗi mức
+node test/server.js          # API của web server (không cần Lua runtime)
+```
+
+Bộ test cần một runtime Lua thật, tìm theo thứ tự: `$LUA`, `lua5.4`, `lua5.3`, `lua5.2`,
+`lua5.1`, `lua`, `luajit`. Nếu chưa có:
+
+```bash
+LUA=/duong/dan/toi/lua node test/run.js
+```
+
+Test đối chiếu: script gốc và bản đã bảo vệ phải in ra **giống hệt nhau**; đổi seed phải
+ra bản khác; sửa 1 byte trong bản đã bảo vệ thì không được chạy ra kết quả gốc.
+
+## 5. Kiến trúc
+
+```
+lib/presets.js    ba mức và tham số từng lớp
+lib/rng.js        RNG tất định theo seed (đa hình mỗi build)
+lib/transform.js  đổi tên theo scope, tách chuỗi, opaque guard, flatten CFG
+lib/codegen.js    AST -> Lua (in dấu ngoặc đầy đủ để không đổi thứ tự tính toán)
+lib/codec.js      mã hoá khối + kiểm tra toàn vẹn
+lib/emit.js       sinh runtime Lua cho container và bảng chuỗi
+lib/build.js      ghép pipeline + manifest
+lib/protect-worker.js  chạy pipeline trong worker thread (giới hạn RAM/thời gian)
+main.js           CLI
+server.js         web UI cục bộ
+```
+
+Mỗi lần build, các yếu tố sau đều sinh lại từ seed: bảng chữ cái, hệ số trộn, tên biến,
+kích thước khối, thứ tự khối, thứ tự nhánh dispatch và dạng so sánh trạng thái. Cùng một
+input, hai seed khác nhau ⇒ cấu trúc output khác nhau, không dùng lại được một parser.
+
+## 6. Giới hạn cần biết
+
+- Đây là obfuscator ở tầng source, **không phải VM bytecode**: nó không sinh máy ảo riêng.
+- Không che được thứ nằm ngoài script: lời gọi hàm hệ thống, dữ liệu gửi lên server,
+  URL, key nằm trong logic — ai hook ở tầng C/engine vẫn thấy.
+- Script dùng `goto`/label sẽ tự tắt đổi tên và CFG flattening (hai pass này sẽ phá scope
+  của label); công cụ ghi cảnh báo trong `--stats`.
+- Cú pháp riêng của Luau (type annotation, `continue`…) không parse được bằng parser Lua
+  thuần: khi đó công cụ chỉ bọc container, phần thân giữ nguyên.
+- Không có lớp chống dump bộ nhớ kiểu VM: sau khi container giải mã, payload vẫn phải
+  được `load()` để chạy.
