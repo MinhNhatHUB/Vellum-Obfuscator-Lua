@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vellum Obfuscator v2.0.1</title>
+<style>
+  :root {
+    --bg: #0a0b10;
+    --bg2: #0f1119;
+    --panel: rgba(255,255,255,.035);
+    --panel-2: rgba(255,255,255,.06);
+    --line: rgba(255,255,255,.09);
+    --txt: #e8ecf5;
+    --muted: #8f97ab;
+    --acc: #7c6cff;
+    --acc2: #23d5ab;
+    --warn: #ffc857;
+    --bad: #ff6b6b;
+    --r: 16px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background:
+      radial-gradient(900px 500px at 12% -10%, rgba(124,108,255,.20), transparent 60%),
+      radial-gradient(800px 480px at 92% 4%, rgba(35,213,171,.14), transparent 60%),
+      var(--bg);
+    color: var(--txt);
+    font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 34px 20px 60px; }
+  header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 6px; }
+  .logo {
+    width: 42px; height: 42px; border-radius: 12px; flex: 0 0 auto;
+    background: linear-gradient(140deg, var(--acc), #4ac9ff 60%, var(--acc2));
+    display: grid; place-items: center; font-weight: 800; font-size: 19px; color: #08080c;
+    box-shadow: 0 8px 26px rgba(124,108,255,.35);
+  }
+  h1 { font-size: 21px; margin: 0; letter-spacing: .2px; font-weight: 700; }
+  .ver { font-size: 11px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
+  .tag { color: var(--muted); font-size: 13.5px; margin: 6px 0 26px; line-height: 1.6; }
+  .grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: 18px; align-items: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: linear-gradient(180deg, var(--panel-2), var(--panel));
+    border: 1px solid var(--line); border-radius: var(--r); padding: 18px;
+  }
+  .label { font-size: 12px; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); margin-bottom: 10px; }
+  .drop {
+    border: 1.5px dashed rgba(255,255,255,.18); border-radius: 13px; padding: 22px 16px;
+    text-align: center; cursor: pointer; transition: .18s; background: rgba(10,12,18,.45);
+  }
+  .drop:hover, .drop.over { border-color: var(--acc); background: rgba(124,108,255,.08); }
+  .drop b { display: block; margin-bottom: 4px; font-size: 14px; }
+  .drop span { color: var(--muted); font-size: 12.5px; }
+  .fileinfo { margin-top: 10px; font-size: 12.5px; color: var(--acc2); min-height: 17px; word-break: break-all; }
+  textarea {
+    width: 100%; min-height: 168px; margin-top: 12px; resize: vertical;
+    background: #06070b; color: #d7dcea; border: 1px solid var(--line); border-radius: 12px;
+    padding: 12px 13px; font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: 12.5px; line-height: 1.55; outline: none;
+  }
+  textarea:focus { border-color: rgba(124,108,255,.55); }
+  .levels { display: grid; gap: 9px; }
+  .level {
+    display: flex; gap: 12px; align-items: flex-start; padding: 12px 13px; cursor: pointer;
+    border: 1px solid var(--line); border-radius: 13px; background: rgba(255,255,255,.02); transition: .15s;
+  }
+  .level:hover { background: rgba(255,255,255,.045); }
+  .level input { display: none; }
+  .level .dot {
+    width: 17px; height: 17px; border-radius: 50%; border: 2px solid rgba(255,255,255,.28);
+    margin-top: 2px; flex: 0 0 auto; transition: .15s;
+  }
+  .level.on { border-color: rgba(124,108,255,.75); background: rgba(124,108,255,.10); box-shadow: 0 0 0 1px rgba(124,108,255,.25) inset; }
+  .level.on .dot { border-color: var(--acc); background: var(--acc); box-shadow: 0 0 12px rgba(124,108,255,.8); }
+  .level .txt { flex: 1; }
+  .level .name { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  .level .desc { color: var(--muted); font-size: 12px; margin-top: 3px; line-height: 1.5; }
+  .pill { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .pill.rec { color: #0a0b10; background: linear-gradient(135deg, var(--acc), var(--acc2)); border: none; font-weight: 700; }
+  details { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+  summary { cursor: pointer; font-size: 12.5px; color: var(--muted); list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "▸ "; color: var(--acc); }
+  details[open] summary::before { content: "▾ "; }
+  .adv { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  @media (max-width: 520px) { .adv { grid-template-columns: 1fr; } }
+  .field label { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 5px; }
+  input[type=text], select {
+    width: 100%; background: #06070b; color: var(--txt); border: 1px solid var(--line);
+    border-radius: 10px; padding: 9px 10px; font-size: 12.5px; outline: none; font-family: inherit;
+  }
+  input[type=text]:focus, select:focus { border-color: rgba(124,108,255,.55); }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); margin-top: 10px; }
+  .check input { accent-color: var(--acc); }
+  button.go {
+    width: 100%; margin-top: 16px; padding: 13px; border: none; border-radius: 12px; cursor: pointer;
+    font-size: 14.5px; font-weight: 700; color: #08080c; font-family: inherit;
+    background: linear-gradient(120deg, #8f80ff, #5ecbff 55%, #34e0b4);
+    box-shadow: 0 10px 28px rgba(94,139,255,.28); transition: .16s;
+  }
+  button.go:hover { filter: brightness(1.07); transform: translateY(-1px); }
+  button.go:disabled { opacity: .6; cursor: progress; transform: none; }
+  .out .empty { color: var(--muted); font-size: 13px; line-height: 1.65; }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; margin-top: 4px; }
+  .stat { background: rgba(255,255,255,.03); border: 1px solid var(--line); border-radius: 11px; padding: 10px 11px; }
+  .stat .k { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .stat .v { font-size: 15px; font-weight: 650; margin-top: 3px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .chip { font-size: 11px; padding: 4px 9px; border-radius: 999px; background: rgba(124,108,255,.13); border: 1px solid rgba(124,108,255,.30); color: #c9c2ff; }
+  .chip.no { background: rgba(255,255,255,.03); border-color: var(--line); color: var(--muted); }
+  .dl {
+    display: block; text-align: center; margin-top: 14px; padding: 12px; border-radius: 12px;
+    text-decoration: none; font-weight: 700; font-size: 14px; color: #08080c;
+    background: linear-gradient(120deg, var(--acc2), #5ecbff);
+  }
+  .dl:hover { filter: brightness(1.07); }
+  .warnbox { margin-top: 12px; font-size: 12px; color: var(--warn); line-height: 1.6; }
+  .errbox { margin-top: 12px; font-size: 12.5px; color: var(--bad); line-height: 1.6; }
+  .meta { margin-top: 10px; font-size: 11.5px; color: var(--muted); word-break: break-all; line-height: 1.6; }
+  .spin { display: inline-block; width: 13px; height: 13px; border: 2px solid rgba(0,0,0,.25); border-top-color: #08080c; border-radius: 50%; animation: sp .7s linear infinite; vertical-align: -2px; margin-right: 7px; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  footer { margin-top: 26px; color: #5f6678; font-size: 11.5px; line-height: 1.7; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">V</div>
+    <h1>Vellum Obfuscator</h1>
+    <span class="ver" id="ver">v2.0.1</span>
+  </header>
+  <p class="tag">Bảo vệ script Lua / Luau: đổi tên biến, mã hoá chuỗi, chia khối, làm phẳng luồng điều khiển.
+    Mọi thứ chạy ngay trên máy bạn — script không đi đâu cả.</p>
+
+  <div class="grid">
+    <section class="card">
+      <div class="label">Script đầu vào</div>
+      <div class="drop" id="drop">
+        <b>Kéo thả tệp .lua / .luau vào đây</b>
+        <span>hoặc bấm để chọn tệp</span>
+      </div>
+      <input type="file" id="file" accept=".lua,.luau,.txt" hidden>
+      <div class="fileinfo" id="fileinfo"></div>
+      <textarea id="code" placeholder="…hoặc dán code vào đây"></textarea>
+
+      <div class="label" style="margin-top:18px">Mức bảo vệ</div>
+      <div class="levels" id="levels">
+        <label class="level" data-level="weak">
+          <input type="radio" name="level" value="weak">
+          <span class="dot"></span>
+          <span class="txt">
+            <span class="name">Yếu</span>
+            <span class="desc">Đổi tên biến + mã hoá chuỗi + một khối duy nhất. Nhẹ nhất, load nhanh nhất.</span>
+          </span>
+        </label>
+        <label class="level" data-level="normal">
+          <input type="radio" name="level" value="normal">
+          <span class="dot"></span>
+          <span class="txt">
+            <span class="name">Bình thường</span>
+            <span class="desc">Thêm chuỗi phân đoạn, nhiều khối xáo trộn, kiểm tra toàn vẹn từng khối.</span>
+          </span>
+        </label>
+        <label class="level on" data-level="strong">
+          <input type="radio" name="level" value="strong" checked>
+          <span class="dot"></span>
+          <span class="txt">
+            <span class="name">Mạnh mẽ <span class="pill rec">khuyên dùng</span></span>
+            <span class="desc">Chuỗi giải mã theo từng hàm, làm phẳng CFG, canary chống hook, kiểm tra hình dạng runtime.</span>
+          </span>
+        </label>
+      </div>
+
+      <details>
+        <summary>Tùy chọn nâng cao</summary>
+        <div class="adv">
+          <div class="field">
+            <label>Seed (để build lại y hệt)</label>
+            <input type="text" id="seed" placeholder="để trống = ngẫu nhiên mỗi lần">
+          </div>
+          <div class="field">
+            <label>Khi bị can thiệp</label>
+            <select id="onTamper">
+              <option value="abort">Dừng ngay (mặc định)</option>
+              <option value="silent">Im lặng, không chạy</option>
+              <option value="poison">Trả về dữ liệu rác</option>
+            </select>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="diag"> Chế độ chẩn đoán (mã lỗi VE2-… khi dev)</label>
+      </details>
+
+      <button class="go" id="go">Bảo vệ script</button>
+    </section>
+
+    <section class="card out" id="out">
+      <div class="label">Kết quả</div>
+      <div class="empty" id="empty">
+        Chọn mức bảo vệ rồi bấm <b>Bảo vệ script</b>.<br>
+        Bản đã bảo vệ sẽ tải về dạng <code>.protected.lua</code>.
+      </div>
+      <div id="result" hidden>
+        <div class="stats" id="stats"></div>
+        <div class="chips" id="chips"></div>
+        <div class="warnbox" id="warns"></div>
+        <a class="dl" id="dl" href="#" download>Tải bản đã bảo vệ</a>
+        <div class="meta" id="meta"></div>
+      </div>
+      <div class="errbox" id="err" hidden></div>
+    </section>
+  </div>
+
+  <footer>
+    Vellum Obfuscator v2.0.1 — công cụ chạy cục bộ trên máy bạn.
+  </footer>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var codeEl = $('code'), fileEl = $('file'), drop = $('drop'), info = $('fileinfo');
+  var go = $('go'), outEmpty = $('empty'), result = $('result'), errEl = $('err');
+  var currentFile = '';
+  var lastUrl = null;
+
+  var maxBodyBytes = 8 * 1024 * 1024;
+  fetch('/api/info').then(function (r) { return r.json(); }).then(function (d) {
+    if (d && d.version) $('ver').textContent = 'v' + d.version;
+    if (d && d.maxBody) maxBodyBytes = d.maxBody;
+  }).catch(function () {});
+
+  function setLevel(lv) {
+    document.querySelectorAll('.level').forEach(function (el) {
+      var on = el.getAttribute('data-level') === lv;
+      el.classList.toggle('on', on);
+      var input = el.querySelector('input');
+      if (input) input.checked = on;
+    });
+  }
+  document.querySelectorAll('.level').forEach(function (el) {
+    el.addEventListener('click', function () { setLevel(el.getAttribute('data-level')); });
+  });
+
+  function readFile(file) {
+    if (!file) return;
+    if (file.size > maxBodyBytes) {
+      info.textContent = 'Tệp ' + (file.size / 1048576).toFixed(2) + ' MB — vượt giới hạn ' +
+        (maxBodyBytes / 1048576).toFixed(1) + ' MB của máy chủ nên không bảo vệ được.';
+      return;
+    }
+    currentFile = file.name;
+    var r = new FileReader();
+    r.onload = function () {
+      codeEl.value = String(r.result || '');
+      info.textContent = file.name + '  ·  ' + (file.size / 1024).toFixed(1) + ' KB';
+    };
+    r.readAsText(file);
+  }
+
+  drop.addEventListener('click', function () { fileEl.click(); });
+  fileEl.addEventListener('change', function () { readFile(fileEl.files[0]); });
+  ['dragenter', 'dragover'].forEach(function (ev) {
+    drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); });
+  });
+  ['dragleave', 'drop'].forEach(function (ev) {
+    drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); });
+  });
+  drop.addEventListener('drop', function (e) {
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    readFile(f);
+  });
+
+  function bytes(n) {
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1024 / 1024).toFixed(2) + ' MB';
+  }
+
+  go.addEventListener('click', function () {
+    var code = codeEl.value;
+    errEl.hidden = true;
+    if (!code.trim()) {
+      errEl.hidden = false;
+      errEl.textContent = 'Bạn chưa có script nào — kéo tệp vào hoặc dán code trước đã.';
+      return;
+    }
+    var level = (document.querySelector('.level input:checked') || {}).value || 'strong';
+    var payload = {
+      code: code,
+      level: level,
+      seed: $('seed').value,
+      onTamper: $('onTamper').value,
+      diag: $('diag').checked,
+      filename: currentFile || 'script.lua'
+    };
+
+    var body = JSON.stringify(payload);
+    var bodyBytes = new Blob([body]).size;
+    if (bodyBytes > maxBodyBytes) {
+      errEl.hidden = false;
+      errEl.textContent = 'Tệp quá lớn: dữ liệu gửi lên ' + (bodyBytes / 1048576).toFixed(2) +
+        ' MB, giới hạn là ' + (maxBodyBytes / 1048576).toFixed(1) + ' MB. Hãy chia script nhỏ ra.';
+      return;
+    }
+
+    go.disabled = true;
+    go.innerHTML = '<span class="spin"></span>Đang bảo vệ…';
+
+    fetch('/api/protect', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: body
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        var j = null;
+        if (t) { try { j = JSON.parse(t); } catch (e2) { j = null; } }
+        if (!j || !r.ok || !j.code) {
+          var msg = (j && j.error) ? j.error
+            : (!t ? 'máy chủ trả về dữ liệu rỗng (HTTP ' + r.status + ')'
+                  : 'máy chủ trả về dữ liệu không hợp lệ (HTTP ' + r.status + ')');
+          throw new Error(msg);
+        }
+        return j;
+      });
+    })
+      .then(function (j) {
+        var s = j.stats;
+
+        var stats = [
+          ['Kích thước vào', bytes(s.inputBytes)],
+          ['Kích thước ra', bytes(s.outputBytes)],
+          ['Tỉ lệ', 'x' + s.ratio],
+          ['Thời gian', j.ms + ' ms'],
+          ['Khối container', s.blocks],
+          ['Chuỗi đã mã hoá', s.strings + ' chuỗi · ' + s.stringBuckets + ' bảng']
+        ];
+        $('stats').innerHTML = stats.map(function (p) {
+          return '<div class="stat"><div class="k">' + p[0] + '</div><div class="v">' + p[1] + '</div></div>';
+        }).join('');
+
+        var chips = [
+          ['Đổi tên biến', s.layers.rename],
+          ['Chuỗi', s.layers.strings !== 'none'],
+          ['Opaque guard', s.layers.opaque > 0],
+          ['Làm phẳng CFG', s.layers.cff],
+          ['Canary chống hook', level === 'strong']
+        ];
+        $('chips').innerHTML = chips.map(function (c) {
+          return '<span class="chip' + (c[1] ? '' : ' no') + '">' + (c[1] ? '✓ ' : '— ') + c[0] + '</span>';
+        }).join('');
+
+        $('warns').textContent = (s.warnings && s.warnings.length) ? 'Lưu ý: ' + s.warnings.join(' · ') : '';
+        $('meta').textContent = 'build ' + s.buildId + '  ·  mức ' + s.level + '  ·  seed ' + s.seed;
+
+        if (lastUrl) URL.revokeObjectURL(lastUrl);
+        var blob = new Blob([j.code], { type: 'text/plain;charset=utf-8' });
+        lastUrl = URL.createObjectURL(blob);
+        var dl = $('dl');
+        dl.href = lastUrl;
+        dl.download = j.filename;
+
+        outEmpty.hidden = true;
+        result.hidden = false;
+      })
+      .catch(function (e) {
+        var msg = (e && e.message) ? e.message : 'lỗi không rõ';
+        if (/failed to fetch|networkerror|network error|load failed|fetch failed/i.test(msg)) {
+          msg = 'mất kết nối tới máy chủ — kiểm tra cửa sổ đang chạy "npm run web" còn mở không rồi thử lại';
+        }
+        errEl.hidden = false;
+        errEl.textContent = 'Không xử lý được: ' + msg;
+      })
+      .then(function () {
+        go.disabled = false;
+        go.textContent = 'Bảo vệ script';
+      });
+  });
+})();
+</script>
+</body>
+</html>
