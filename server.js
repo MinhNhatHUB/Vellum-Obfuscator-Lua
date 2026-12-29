@@ -339,40 +339,11 @@ function makeServer(overrides) {
   return server;
 }
 
-// ---------------------------------------------------------------------------
-// FIX #1: export đúng cho serverless (default export phải là function)
-//          đồng thời giữ named export cho test/server.js
-// ---------------------------------------------------------------------------
-
-const defaultServer = makeServer();
-
-function handler(req, res) {
-  // http.Server không callable -> phát event 'request' để handle(req,res) chạy
-  defaultServer.emit('request', req, res);
-}
-handler.makeServer = makeServer;
-handler.parseArgs = parseArgs;
-
-module.exports = handler;                 // default export = function ✅
-module.exports.makeServer = makeServer;   // named export cho test/server.js ✅
-module.exports.parseArgs = parseArgs;     // named export ✅
-
-// ---------------------------------------------------------------------------
-// FIX #2: listen nhận PORT từ môi trường (Render/Railway/container)
-//          host mặc định 0.0.0.0 để container nhận traffic
-// ---------------------------------------------------------------------------
-
 if (require.main === module) {
   const args = parseArgs(process.argv.slice(2));
-  const port = parseInt(process.env.PORT, 10) || args.port;
-  const host = process.env.HOST || '0.0.0.0';
+  const server = makeServer({ maxBodyMb: args.maxBodyMb, maxMemMb: args.maxMemMb, timeoutSec: args.timeoutSec });
 
-  const server = makeServer({
-    maxBodyMb: args.maxBodyMb,
-    maxMemMb: args.maxMemMb,
-    timeoutSec: args.timeoutSec
-  });
-
+  // never let a stray error kill the local server
   process.on('uncaughtException', (e) => {
     console.error('[vellum] uncaught exception:', e && e.message);
   });
@@ -380,8 +351,10 @@ if (require.main === module) {
     console.error('[vellum] unhandled rejection:', e && e.message);
   });
 
-  server.listen(port, host, () => {
+  server.listen(args.port, args.host, () => {
     console.log('Vellum Obfuscator v' + VERSION);
-    console.log('web ui: http://' + host + ':' + port);
+    console.log('web ui: http://' + args.host + ':' + args.port);
   });
 }
+
+module.exports = { makeServer, parseArgs };

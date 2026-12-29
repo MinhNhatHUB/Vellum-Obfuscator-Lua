@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/*.js": {
+      "memory": 1536,
+      "maxDuration": 60,
+      "includeFiles": "lib/**",
+      "excludeFiles": "{test,public}/**"
+    }
+  }
+}

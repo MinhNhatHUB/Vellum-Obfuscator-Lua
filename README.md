@@ -77,7 +77,30 @@ Mọi phản hồi của `/api/*` luôn là JSON — kể cả khi lỗi.
 Nếu trên trang web hiện lỗi kết nối: kiểm tra cửa sổ đang chạy `npm run web` còn mở không,
 rồi tải lại trang. Tệp vượt 8 MB sẽ được báo ngay trước khi gửi lên server.
 
-## 4. Kiểm thử
+## 4. Triển khai lên Vercel
+
+```bash
+npm i -g vercel     # nếu chưa có CLI
+vercel               # deploy preview
+vercel --prod         # deploy production
+```
+
+Không cần cấu hình gì thêm: `public/` được Vercel phục vụ làm trang tĩnh, `api/info.js`
+và `api/protect.js` trở thành 2 Vercel Function chạy `GET /api/info` và `POST /api/protect`
+(cùng định dạng JSON với `server.js`, nên `public/index.html` chạy y hệt trên cả hai).
+`vercel.json` đã đặt sẵn bộ nhớ (1536 MB) và thời lượng tối đa (60 giây) cho các hàm này.
+
+Khác với `node server.js` chạy cục bộ, nền tảng Vercel tự giới hạn cả phần gửi lên lẫn
+phần trả về của một Function (không streaming) ở mức **4.5 MB**, trước khi code của tool
+chạy — giới hạn này không thể nâng lên bằng cấu hình thường (Hobby/Pro không streaming).
+Vì mức `strong` (flatten CFG + chuỗi theo từng hàm) có thể khiến bản ra lớn gấp tới
+~4.75 lần bản vào (đo thực tế khi sửa lỗi này, xem `lib/vercel-limits.js`), bản triển khai
+trên Vercel giới hạn **mỗi script tối đa 800 KB** — thấp hơn hẳn mức 8 MB của
+`node server.js`. Giao diện web tự đọc giới hạn này qua `/api/info` nên luôn hiển thị
+đúng số, không cần sửa gì ở `public/index.html`. Nếu cần xử lý script lớn hơn 800 KB,
+chạy `node server.js` ở máy cá nhân thay vì bản Vercel.
+
+## 5. Kiểm thử
 
 ```bash
 npm test                     # parity + đa hình + chống can thiệp + manifest
@@ -95,7 +118,7 @@ LUA=/duong/dan/toi/lua node test/run.js
 Test đối chiếu: script gốc và bản đã bảo vệ phải in ra **giống hệt nhau**; đổi seed phải
 ra bản khác; sửa 1 byte trong bản đã bảo vệ thì không được chạy ra kết quả gốc.
 
-## 5. Kiến trúc
+## 6. Kiến trúc
 
 ```
 lib/presets.js    ba mức và tham số từng lớp
@@ -106,15 +129,19 @@ lib/codec.js      mã hoá khối + kiểm tra toàn vẹn
 lib/emit.js       sinh runtime Lua cho container và bảng chuỗi
 lib/build.js      ghép pipeline + manifest
 lib/protect-worker.js  chạy pipeline trong worker thread (giới hạn RAM/thời gian)
+lib/vercel-limits.js  giới hạn kích thước riêng cho bản triển khai Vercel (vì sao khác server.js)
 main.js           CLI
-server.js         web UI cục bộ
+server.js         web UI cục bộ (node server.js)
+api/info.js       Vercel Function cho GET /api/info
+api/protect.js    Vercel Function cho POST /api/protect (worker thread như server.js)
+vercel.json       cấu hình bộ nhớ/thời lượng Function + loại trừ test/public khỏi bundle
 ```
 
 Mỗi lần build, các yếu tố sau đều sinh lại từ seed: bảng chữ cái, hệ số trộn, tên biến,
 kích thước khối, thứ tự khối, thứ tự nhánh dispatch và dạng so sánh trạng thái. Cùng một
 input, hai seed khác nhau ⇒ cấu trúc output khác nhau, không dùng lại được một parser.
 
-## 6. Giới hạn cần biết
+## 7. Giới hạn cần biết
 
 - Đây là obfuscator ở tầng source, **không phải VM bytecode**: nó không sinh máy ảo riêng.
 - Không che được thứ nằm ngoài script: lời gọi hàm hệ thống, dữ liệu gửi lên server,
@@ -125,3 +152,6 @@ input, hai seed khác nhau ⇒ cấu trúc output khác nhau, không dùng lại
   thuần: khi đó công cụ chỉ bọc container, phần thân giữ nguyên.
 - Không có lớp chống dump bộ nhớ kiểu VM: sau khi container giải mã, payload vẫn phải
   được `load()` để chạy.
+- Bản triển khai Vercel giới hạn mỗi script 800 KB (nền tảng tự giới hạn phản hồi ở
+  4.5 MB, không phải giới hạn do tool đặt ra) — xem mục 4 và `lib/vercel-limits.js`.
+  Script lớn hơn vẫn chạy được bằng `node server.js` cục bộ hoặc CLI, không giới hạn này.
