@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vellum Obfuscator v2.0.1</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237c6cff'/%3E%3Cstop offset='1' stop-color='%2323d5ab'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-family='Arial,sans-serif' font-weight='800' font-size='38' fill='%2308080c'%3EV%3C/text%3E%3C/svg%3E">
 <style>
   :root {
     --bg: #0a0b10;
@@ -113,12 +114,20 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
   .chip { font-size: 11px; padding: 4px 9px; border-radius: 999px; background: rgba(124,108,255,.13); border: 1px solid rgba(124,108,255,.30); color: #c9c2ff; }
   .chip.no { background: rgba(255,255,255,.03); border-color: var(--line); color: var(--muted); }
+  .actions { display: flex; gap: 9px; margin-top: 14px; }
   .dl {
-    display: block; text-align: center; margin-top: 14px; padding: 12px; border-radius: 12px;
+    flex: 1; display: block; text-align: center; padding: 12px; border-radius: 12px;
     text-decoration: none; font-weight: 700; font-size: 14px; color: #08080c;
     background: linear-gradient(120deg, var(--acc2), #5ecbff);
   }
   .dl:hover { filter: brightness(1.07); }
+  .copy {
+    flex: 0 0 auto; padding: 12px 16px; border-radius: 12px; cursor: pointer;
+    border: 1px solid var(--line); background: rgba(255,255,255,.05); color: var(--txt);
+    font-weight: 600; font-size: 13.5px; font-family: inherit; transition: .15s;
+  }
+  .copy:hover { background: rgba(255,255,255,.10); border-color: rgba(255,255,255,.22); }
+  .limithint { margin-top: 8px; font-size: 11.5px; color: var(--muted); }
   .warnbox { margin-top: 12px; font-size: 12px; color: var(--warn); line-height: 1.6; }
   .errbox { margin-top: 12px; font-size: 12.5px; color: var(--bad); line-height: 1.6; }
   .meta { margin-top: 10px; font-size: 11.5px; color: var(--muted); word-break: break-all; line-height: 1.6; }
@@ -134,8 +143,7 @@
     <h1>Vellum Obfuscator</h1>
     <span class="ver" id="ver">v2.0.1</span>
   </header>
-  <p class="tag">Bảo vệ script Lua / Luau: đổi tên biến, mã hoá chuỗi, chia khối, làm phẳng luồng điều khiển.
-    Mọi thứ chạy ngay trên máy bạn — script không đi đâu cả.</p>
+  <p class="tag" id="tagline">Bảo vệ script Lua / Luau: đổi tên biến, mã hoá chuỗi, chia khối, làm phẳng luồng điều khiển.</p>
 
   <div class="grid">
     <section class="card">
@@ -145,6 +153,7 @@
         <span>hoặc bấm để chọn tệp</span>
       </div>
       <input type="file" id="file" accept=".lua,.luau,.txt" hidden>
+      <div class="limithint" id="limithint">Đang tải giới hạn máy chủ…</div>
       <div class="fileinfo" id="fileinfo"></div>
       <textarea id="code" placeholder="…hoặc dán code vào đây"></textarea>
 
@@ -193,6 +202,7 @@
           </div>
         </div>
         <label class="check"><input type="checkbox" id="diag"> Chế độ chẩn đoán (mã lỗi VE2-… khi dev)</label>
+        <label class="check"><input type="checkbox" id="noCff"> Tắt làm phẳng CFG (khi cần chẩn đoán)</label>
       </details>
 
       <button class="go" id="go">Bảo vệ script</button>
@@ -208,15 +218,18 @@
         <div class="stats" id="stats"></div>
         <div class="chips" id="chips"></div>
         <div class="warnbox" id="warns"></div>
-        <a class="dl" id="dl" href="#" download>Tải bản đã bảo vệ</a>
+        <div class="actions">
+          <a class="dl" id="dl" href="#" download>Tải bản đã bảo vệ</a>
+          <button class="copy" id="copyBtn" type="button">Sao chép</button>
+        </div>
         <div class="meta" id="meta"></div>
       </div>
       <div class="errbox" id="err" hidden></div>
     </section>
   </div>
 
-  <footer>
-    Vellum Obfuscator v2.0.1 — công cụ chạy cục bộ trên máy bạn.
+  <footer id="footer">
+    Vellum Obfuscator v2.0.1
   </footer>
 </div>
 
@@ -225,14 +238,48 @@
   var $ = function (id) { return document.getElementById(id); };
   var codeEl = $('code'), fileEl = $('file'), drop = $('drop'), info = $('fileinfo');
   var go = $('go'), outEmpty = $('empty'), result = $('result'), errEl = $('err');
+  var copyBtn = $('copyBtn'), limitHint = $('limithint');
   var currentFile = '';
   var lastUrl = null;
+  var lastCode = '';
 
-  var maxBodyBytes = 8 * 1024 * 1024;
+  var isLocalHost = /^(localhost|127\.0\.0\.1|\[\:\:1\])$/i.test(location.hostname);
+  var runtime = isLocalHost ? 'local' : 'vercel';
+  var maxBodyBytes = runtime === 'vercel' ? 800 * 1024 : 8 * 1024 * 1024;
+  var maxRequestBytes = runtime === 'vercel' ? Math.floor(4.4 * 1024 * 1024) : maxBodyBytes;
+
+  function formatLimit(n) {
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    return Math.round(n / 1024) + ' KB';
+  }
+
+  function applyRuntimeCopy() {
+    var limitText = formatLimit(maxBodyBytes);
+    if (runtime === 'vercel') {
+      $('tagline').textContent = 'Bảo vệ script Lua / Luau: đổi tên biến, mã hoá chuỗi, chia khối, làm phẳng luồng điều khiển. Đang chạy trên Vercel Serverless.';
+      $('footer').textContent = 'Vellum Obfuscator ' + $('ver').textContent + ' — chạy trên Vercel Serverless (tối đa ' + limitText + ' / tệp).';
+      limitHint.textContent = 'Giới hạn tối đa: ' + limitText + ' / script trên Vercel (vì nền tảng giới hạn phản hồi 4.5 MB).';
+    } else {
+      $('tagline').textContent = 'Bảo vệ script Lua / Luau: đổi tên biến, mã hoá chuỗi, chia khối, làm phẳng luồng điều khiển. Mọi thứ chạy ngay trên máy bạn.';
+      $('footer').textContent = 'Vellum Obfuscator ' + $('ver').textContent + ' — công cụ chạy cục bộ trên máy bạn.';
+      limitHint.textContent = 'Giới hạn tối đa: ' + limitText + ' / script.';
+    }
+  }
+  applyRuntimeCopy();
+
   fetch('/api/info').then(function (r) { return r.json(); }).then(function (d) {
     if (d && d.version) $('ver').textContent = 'v' + d.version;
+    if (d && d.runtime) runtime = d.runtime;
     if (d && d.maxBody) maxBodyBytes = d.maxBody;
+    if (d && d.maxRequestBytes) maxRequestBytes = d.maxRequestBytes;
+    else maxRequestBytes = maxBodyBytes;
+    applyRuntimeCopy();
   }).catch(function () {});
+
+  function showErr(msg) {
+    errEl.hidden = false;
+    errEl.textContent = msg;
+  }
 
   function setLevel(lv) {
     document.querySelectorAll('.level').forEach(function (el) {
@@ -248,9 +295,12 @@
 
   function readFile(file) {
     if (!file) return;
+    errEl.hidden = true;
     if (file.size > maxBodyBytes) {
-      info.textContent = 'Tệp ' + (file.size / 1048576).toFixed(2) + ' MB — vượt giới hạn ' +
-        (maxBodyBytes / 1048576).toFixed(1) + ' MB của máy chủ nên không bảo vệ được.';
+      info.textContent = '';
+      fileEl.value = '';
+      showErr('Tệp ' + file.name + ' (' + formatLimit(file.size) + ') vượt giới hạn ' +
+        formatLimit(maxBodyBytes) + ' của máy chủ nên không thể bảo vệ.');
       return;
     }
     currentFile = file.name;
@@ -259,11 +309,16 @@
       codeEl.value = String(r.result || '');
       info.textContent = file.name + '  ·  ' + (file.size / 1024).toFixed(1) + ' KB';
     };
+    r.onerror = function () {
+      info.textContent = '';
+      fileEl.value = '';
+      showErr('Không đọc được tệp ' + file.name + '. Hãy thử chọn lại.');
+    };
     r.readAsText(file);
   }
 
   drop.addEventListener('click', function () { fileEl.click(); });
-  fileEl.addEventListener('change', function () { readFile(fileEl.files[0]); });
+  fileEl.addEventListener('change', function () { readFile(fileEl.files[0]); fileEl.value = ''; });
   ['dragenter', 'dragover'].forEach(function (ev) {
     drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); });
   });
@@ -281,12 +336,38 @@
     return (n / 1024 / 1024).toFixed(2) + ' MB';
   }
 
+  copyBtn.addEventListener('click', function () {
+    if (!lastCode) return;
+    var orig = copyBtn.textContent;
+    function ok() {
+      copyBtn.textContent = 'Đã chép';
+      setTimeout(function () { copyBtn.textContent = orig; }, 1400);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(lastCode).then(ok).catch(function () {
+        showErr('Trình duyệt không cho phép sao chép tự động.');
+      });
+    } else {
+      var ta = document.createElement('textarea');
+      ta.value = lastCode;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); ok(); } catch (e) { showErr('Không sao chép được.'); }
+      document.body.removeChild(ta);
+    }
+  });
+
   go.addEventListener('click', function () {
     var code = codeEl.value;
     errEl.hidden = true;
     if (!code.trim()) {
-      errEl.hidden = false;
-      errEl.textContent = 'Bạn chưa có script nào — kéo tệp vào hoặc dán code trước đã.';
+      showErr('Bạn chưa có script nào — kéo tệp vào hoặc dán code trước đã.');
+      return;
+    }
+    var codeBytes = new Blob([code]).size;
+    if (codeBytes > maxBodyBytes) {
+      showErr('Tệp quá lớn: script ' + formatLimit(codeBytes) + ', giới hạn là ' +
+        formatLimit(maxBodyBytes) + '. Hãy chia script nhỏ ra.');
       return;
     }
     var level = (document.querySelector('.level input:checked') || {}).value || 'strong';
@@ -296,15 +377,15 @@
       seed: $('seed').value,
       onTamper: $('onTamper').value,
       diag: $('diag').checked,
+      noCff: $('noCff').checked,
       filename: currentFile || 'script.lua'
     };
 
     var body = JSON.stringify(payload);
     var bodyBytes = new Blob([body]).size;
-    if (bodyBytes > maxBodyBytes) {
-      errEl.hidden = false;
-      errEl.textContent = 'Tệp quá lớn: dữ liệu gửi lên ' + (bodyBytes / 1048576).toFixed(2) +
-        ' MB, giới hạn là ' + (maxBodyBytes / 1048576).toFixed(1) + ' MB. Hãy chia script nhỏ ra.';
+    if (bodyBytes > maxRequestBytes) {
+      showErr('Dữ liệu gửi lên quá lớn (' + formatLimit(bodyBytes) + '), vượt giới hạn ' +
+        formatLimit(maxRequestBytes) + ' của máy chủ. Hãy chia script nhỏ ra.');
       return;
     }
 
@@ -321,6 +402,8 @@
         if (t) { try { j = JSON.parse(t); } catch (e2) { j = null; } }
         if (!j || !r.ok || !j.code) {
           var msg = (j && j.error) ? j.error
+            : r.status === 413 ? 'dữ liệu gửi lên vượt giới hạn của nền tảng (HTTP 413)'
+            : r.status === 504 ? 'xử lý quá thời gian cho phép (HTTP 504) — thử mức bảo vệ thấp hơn'
             : (!t ? 'máy chủ trả về dữ liệu rỗng (HTTP ' + r.status + ')'
                   : 'máy chủ trả về dữ liệu không hợp lệ (HTTP ' + r.status + ')');
           throw new Error(msg);
@@ -330,6 +413,7 @@
     })
       .then(function (j) {
         var s = j.stats;
+        lastCode = j.code;
 
         var stats = [
           ['Kích thước vào', bytes(s.inputBytes)],
@@ -339,20 +423,37 @@
           ['Khối container', s.blocks],
           ['Chuỗi đã mã hoá', s.strings + ' chuỗi · ' + s.stringBuckets + ' bảng']
         ];
-        $('stats').innerHTML = stats.map(function (p) {
-          return '<div class="stat"><div class="k">' + p[0] + '</div><div class="v">' + p[1] + '</div></div>';
-        }).join('');
+        var statsEl = $('stats');
+        statsEl.innerHTML = '';
+        stats.forEach(function (p) {
+          var d = document.createElement('div');
+          d.className = 'stat';
+          var k = document.createElement('div');
+          k.className = 'k';
+          k.textContent = p[0];
+          var v = document.createElement('div');
+          v.className = 'v';
+          v.textContent = String(p[1]);
+          d.appendChild(k);
+          d.appendChild(v);
+          statsEl.appendChild(d);
+        });
 
         var chips = [
           ['Đổi tên biến', s.layers.rename],
           ['Chuỗi', s.layers.strings !== 'none'],
           ['Opaque guard', s.layers.opaque > 0],
           ['Làm phẳng CFG', s.layers.cff],
-          ['Canary chống hook', level === 'strong']
+          ['Canary chống hook', s.level === 'strong']
         ];
-        $('chips').innerHTML = chips.map(function (c) {
-          return '<span class="chip' + (c[1] ? '' : ' no') + '">' + (c[1] ? '✓ ' : '— ') + c[0] + '</span>';
-        }).join('');
+        var chipsEl = $('chips');
+        chipsEl.innerHTML = '';
+        chips.forEach(function (c) {
+          var sp = document.createElement('span');
+          sp.className = 'chip' + (c[1] ? '' : ' no');
+          sp.textContent = (c[1] ? '✓ ' : '— ') + c[0];
+          chipsEl.appendChild(sp);
+        });
 
         $('warns').textContent = (s.warnings && s.warnings.length) ? 'Lưu ý: ' + s.warnings.join(' · ') : '';
         $('meta').textContent = 'build ' + s.buildId + '  ·  mức ' + s.level + '  ·  seed ' + s.seed;
@@ -370,10 +471,11 @@
       .catch(function (e) {
         var msg = (e && e.message) ? e.message : 'lỗi không rõ';
         if (/failed to fetch|networkerror|network error|load failed|fetch failed/i.test(msg)) {
-          msg = 'mất kết nối tới máy chủ — kiểm tra cửa sổ đang chạy "npm run web" còn mở không rồi thử lại';
+          msg = runtime === 'vercel'
+            ? 'mất kết nối tới máy chủ — kiểm tra mạng rồi thử tải lại trang'
+            : 'mất kết nối tới máy chủ — kiểm tra cửa sổ đang chạy "npm run web" còn mở không rồi thử lại';
         }
-        errEl.hidden = false;
-        errEl.textContent = 'Không xử lý được: ' + msg;
+        showErr('Không xử lý được: ' + msg);
       })
       .then(function () {
         go.disabled = false;
