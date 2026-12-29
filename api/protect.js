@@ -43,27 +43,144 @@
  */
 
 const { obfuscate, manifestFor, LEVELS } = require('../lib/build');
-const { MAX_INPUT_BYTES, MAX_RESPONSE_BYTES } = require('../lib/vercel-limits');
+const { MAX_INPUT_BYTES, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES } = require('../lib/vercel-limits');
 
-function sendJson(res, status, obj) {
-  res.status(status).setHeader('cache-control', 'no-store');
-  res.json(obj);
+function sendJson(res, status, obj, extraHeaders) {
+  if (res.writableEnded || res.destroyed) return;
+  let body;
+  try {
+    body = typeof obj === 'string' ? obj : JSON.stringify(obj);
+  } catch (e) {
+    status = 500;
+    body = JSON.stringify({ error: 'Máy chủ gặp lỗi không mong đợi. Hãy thử lại.' });
+  }
+  const headers = Object.assign({
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store'
+  }, extraHeaders || {});
+  if (typeof res.writeHead === 'function') {
+    headers['content-length'] = Buffer.byteLength(body, 'utf8');
+    res.writeHead(status, headers);
+    res.end(body);
+  } else {
+    res.status(status);
+    for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
+    if (typeof res.send === 'function') res.send(body);
+    else res.json(typeof obj === 'string' ? JSON.parse(obj) : obj);
+  }
+}
+
+function readRawBody(req, limitBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let tooLarge = false;
+    let settled = false;
+
+    function done(ok, val) {
+      if (settled) return;
+      settled = true;
+      if (ok) resolve(val); else reject(val);
+    }
+
+    req.on('data', (c) => {
+      if (tooLarge) return;
+      size += c.length;
+      if (size > limitBytes) {
+        tooLarge = true;
+        chunks.length = 0;
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (tooLarge) done(false, Object.assign(new Error('payload too large'), { status: 413 }));
+      else done(true, Buffer.concat(chunks).toString('utf8'));
+    });
+    req.on('error', (e) => done(false, e));
+    req.on('aborted', () => done(false, Object.assign(new Error('request aborted'), { status: 400 })));
+    req.on('close', () => {
+      if (!settled && !req.complete) done(false, Object.assign(new Error('request closed'), { status: 400 }));
+    });
+  });
+}
+
+async function parseRequestBody(req) {
+  let payload;
+  try {
+    // @vercel/node defines req.body as a lazy getter that throws on malformed JSON
+    payload = req.body;
+  } catch (e) {
+    throw Object.assign(new Error('invalid json'), { status: 400 });
+  }
+
+  if (payload === undefined && req && typeof req.on === 'function' && !req.readableEnded && !req.complete) {
+    const raw = await readRawBody(req, MAX_REQUEST_BYTES);
+    try {
+      payload = JSON.parse(raw || '{}');
+    } catch (e) {
+      throw Object.assign(new Error('invalid json'), { status: 400 });
+    }
+  } else if (Buffer.isBuffer(payload)) {
+    const raw = payload.toString('utf8');
+    if (Buffer.byteLength(raw, 'utf8') > MAX_REQUEST_BYTES) {
+      throw Object.assign(new Error('payload too large'), { status: 413 });
+    }
+    try {
+      payload = JSON.parse(raw || '{}');
+    } catch (e) {
+      throw Object.assign(new Error('invalid json'), { status: 400 });
+    }
+  } else if (typeof payload === 'string') {
+    if (Buffer.byteLength(payload, 'utf8') > MAX_REQUEST_BYTES) {
+      throw Object.assign(new Error('payload too large'), { status: 413 });
+    }
+    try {
+      payload = JSON.parse(payload || '{}');
+    } catch (e) {
+      throw Object.assign(new Error('invalid json'), { status: 400 });
+    }
+  }
+
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return {};
+  }
+  return payload;
+}
+
+function sanitizeFilename(input) {
+  const raw = typeof input === 'string' ? input : 'script.lua';
+  const base = raw.split(/[\\/]/).pop() || 'script.lua';
+  const cleaned = base
+    .replace(/[\x00-\x1f\x7f:*?"<>|]/g, '_')
+    .replace(/\.(lua|luau|txt)$/i, '')
+    .replace(/^\.+|\.+$/g, '')
+    .trim();
+  return (cleaned || 'script').slice(0, 120) + '.protected.lua';
+}
+
+function formatLimit(bytes) {
+  if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + ' MB';
+  return Math.round(bytes / 1024) + ' KB';
 }
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
-    return sendJson(res, 405, { error: 'method not allowed' });
+    return sendJson(res, 405, { error: 'method not allowed' }, { allow: 'POST' });
   }
 
-  let payload = req.body;
-  if (typeof payload === 'string') {
-    try {
-      payload = JSON.parse(payload || '{}');
-    } catch (e) {
-      return sendJson(res, 400, { error: 'JSON không hợp lệ' });
+  let payload;
+  try {
+    payload = await parseRequestBody(req);
+  } catch (e) {
+    if (e && e.status === 413) {
+      return sendJson(res, 413, {
+        error: 'Dữ liệu gửi lên quá lớn: vượt giới hạn ' + formatLimit(MAX_REQUEST_BYTES) +
+          ' của Vercel. Hãy chia script nhỏ ra hoặc chạy "node server.js" cục bộ.'
+      });
     }
+    return sendJson(res, 400, { error: 'JSON không hợp lệ' });
   }
-  if (!payload || typeof payload !== 'object') payload = {};
 
   const code = typeof payload.code === 'string' ? payload.code : '';
   if (!code.trim()) return sendJson(res, 400, { error: 'Chưa có mã nguồn để bảo vệ' });
@@ -71,20 +188,24 @@ module.exports = async (req, res) => {
   const codeBytes = Buffer.byteLength(code, 'utf8');
   if (codeBytes > MAX_INPUT_BYTES) {
     return sendJson(res, 413, {
-      error: 'Tệp quá lớn: giới hạn ' + (MAX_INPUT_BYTES / 1048576).toFixed(1) +
-        ' MB trên bản triển khai Vercel (thấp hơn bản chạy cục bộ vì Vercel giới hạn phản hồi ở 4.5 MB). Hãy chia script nhỏ ra hoặc chạy "node server.js" cục bộ.'
+      error: 'Tệp quá lớn: giới hạn ' + formatLimit(MAX_INPUT_BYTES) +
+        ' trên bản triển khai Vercel (thấp hơn bản chạy cục bộ vì Vercel giới hạn phản hồi ở 4.5 MB). Hãy chia script nhỏ ra hoặc chạy "node server.js" cục bộ.'
     });
   }
 
   const level = LEVELS.indexOf(payload.level) >= 0 ? payload.level : 'strong';
   const onTamper = ['abort', 'silent', 'poison'].indexOf(payload.onTamper) >= 0 ? payload.onTamper : 'abort';
-  const seed = typeof payload.seed === 'string' && payload.seed.trim() ? payload.seed.trim() : undefined;
+  const seed = (typeof payload.seed === 'string' && payload.seed.trim())
+    ? payload.seed.trim()
+    : (typeof payload.seed === 'number' && Number.isFinite(payload.seed) ? String(payload.seed) : undefined);
   const diag = !!payload.diag;
+  const noCff = !!payload.noCff;
+  const target = typeof payload.target === 'string' && payload.target.trim() ? payload.target.trim() : undefined;
 
   const t0 = process.hrtime.bigint();
   let result;
   try {
-    const built = obfuscate(code, { level, seed, onTamper, diag });
+    const built = obfuscate(code, { level, seed, onTamper, diag, noCff, target });
     result = {
       code: built.code,
       stats: built.stats,
@@ -98,24 +219,21 @@ module.exports = async (req, res) => {
     });
   }
 
-  const name = String(payload.filename || 'script.lua')
-    .replace(/[\\/:*?"<>|]/g, '_')
-    .replace(/\.(lua|luau|txt)$/i, '');
-
   const responseObj = {
     code: result.code,
-    filename: (name || 'script') + '.protected.lua',
+    filename: sanitizeFilename(payload.filename),
     stats: result.stats,
     ms: result.ms,
     manifest: result.manifest
   };
 
-  if (Buffer.byteLength(JSON.stringify(responseObj), 'utf8') > MAX_RESPONSE_BYTES) {
+  const responseJson = JSON.stringify(responseObj);
+  if (Buffer.byteLength(responseJson, 'utf8') > MAX_RESPONSE_BYTES) {
     return sendJson(res, 413, {
       error: 'Bản đã bảo vệ (' + result.stats.outputBytes + ' B, x' + result.stats.ratio +
         ') vượt quá giới hạn phản hồi 4.5 MB của Vercel. Hãy thử mức bảo vệ thấp hơn, script nhỏ hơn, hoặc chạy "node server.js" cục bộ (không giới hạn này).'
     });
   }
 
-  return sendJson(res, 200, responseObj);
+  return sendJson(res, 200, responseJson);
 };
