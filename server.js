@@ -357,4 +357,23 @@ if (require.main === module) {
   });
 }
 
-module.exports = { makeServer, parseArgs };
+// Plain `node server.js` (and test/server.js, which does
+// `const { makeServer } = require('../server')`) only ever need the named
+// exports below. The module.exports value itself is instead the http.Server
+// instance makeServer() returns, with those same named exports attached to
+// it as properties — an http.Server is a plain object, so this does not
+// change how `require('../server').makeServer` resolves.
+//
+// This is so that IF something points a Vercel Function build directly at
+// this file (which the project's own vercel.json/api/*.js setup does not
+// do — see api/protect.js and api/info.js, the actual Vercel entrypoints),
+// it gets a valid entrypoint instead of @vercel/node's launcher error
+// "Invalid export found in module ... The default export must be a
+// function or server.": that launcher accepts a default export that either
+// is a function, or has a .listen method (i.e. an http.Server). Building
+// this Server here does not bind a port — that only happens if something
+// calls .listen() on it, which require()'ing this file does not do.
+const defaultServer = makeServer();
+defaultServer.makeServer = makeServer;
+defaultServer.parseArgs = parseArgs;
+module.exports = defaultServer;
