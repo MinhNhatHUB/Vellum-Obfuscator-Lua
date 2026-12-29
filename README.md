@@ -100,6 +100,15 @@ trên Vercel giới hạn **mỗi script tối đa 800 KB** — thấp hơn hẳ
 đúng số, không cần sửa gì ở `public/index.html`. Nếu cần xử lý script lớn hơn 800 KB,
 chạy `node server.js` ở máy cá nhân thay vì bản Vercel.
 
+`api/protect.js` gọi thẳng pipeline (`obfuscate()`), không chạy qua worker thread như
+`server.js` cục bộ — bản worker ban đầu dựng lỗi liên tục trên Vercel thật (có thể do môi
+trường Lambda nạp `lib/protect-worker.js` khác với kết quả trace cục bộ), nên bỏ hẳn worker
+để loại rủi ro đó thay vì dò tiếp. Đổi lại: nếu một lần dựng vượt quá bộ nhớ/thời lượng của
+Function (`vercel.json`), lỗi sẽ là lỗi nền tảng (không phải JSON) thay vì lỗi JSON gọn như
+cũ — trong phạm vi 800 KB/script hiện tại chưa thấy xảy ra. Nếu `/api/protect` báo lỗi, xem
+log Function trên Vercel dashboard: lỗi thật (message của exception) giờ được trả thẳng về
+client trong trường `error`, không còn bị nuốt thành một câu chung chung.
+
 ## 5. Kiểm thử
 
 ```bash

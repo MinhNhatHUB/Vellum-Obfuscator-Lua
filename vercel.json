@@ -4,7 +4,6 @@
     "api/*.js": {
       "memory": 1536,
       "maxDuration": 60,
-      "includeFiles": "lib/**",
       "excludeFiles": "{test,public}/**"
     }
   }
