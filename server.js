@@ -21,10 +21,12 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { Worker } = require('worker_threads');
-const { VERSION, LEVELS } = require('./lib/build');
+const { VERSION, LEVELS, obfuscate, manifestFor } = require('./lib/build');
 const { PRESETS } = require('./lib/presets');
+const { MAX_INPUT_BYTES, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES } = require('./lib/vercel-limits');
 
-const DEFAULT_MAX_BODY_MB = 8;        // JSON payload cap
+const IS_VERCEL = !!process.env.VERCEL;
+const DEFAULT_MAX_BODY_MB = 8;        // JSON payload cap (local)
 const DEFAULT_MAX_MEM_MB = 1024;      // heap cap for the worker thread
 const DEFAULT_TIMEOUT_SEC = 300;      // hard ceiling for one protect job
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -36,8 +38,12 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
-  '.json': 'application/json; charset=utf-8'
+  '.json': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.lua': 'text/plain; charset=utf-8',
+  '.luau': 'text/plain; charset=utf-8'
 };
 
 function parseArgs(argv) {
@@ -123,7 +129,20 @@ function readBody(req, limitBytes) {
 }
 
 function serveStatic(req, res, pathname) {
-  const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch (e) {
+    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('bad request');
+    return;
+  }
+  if (decoded.indexOf('\0') >= 0) {
+    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('bad request');
+    return;
+  }
+  const rel = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
   const full = path.normalize(path.join(PUBLIC_DIR, rel));
   if (full !== PUBLIC_DIR && !full.startsWith(PUBLIC_DIR + path.sep)) {
     res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
@@ -206,6 +225,22 @@ function runProtect(job, cfg) {
   });
 }
 
+function sanitizeFilename(input) {
+  const raw = typeof input === 'string' ? input : 'script.lua';
+  const base = raw.split(/[\\/]/).pop() || 'script.lua';
+  const cleaned = base
+    .replace(/[\x00-\x1f\x7f:*?"<>|]/g, '_')
+    .replace(/\.(lua|luau|txt)$/i, '')
+    .replace(/^\.+|\.+$/g, '')
+    .trim();
+  return (cleaned || 'script').slice(0, 120) + '.protected.lua';
+}
+
+function formatLimit(bytes) {
+  if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + ' MB';
+  return Math.round(bytes / 1024) + ' KB';
+}
+
 function protectErrorPayload(err, cfg) {
   const code = err && err.code;
   const msg = String((err && err.message) || '');
@@ -224,10 +259,10 @@ function protectErrorPayload(err, cfg) {
   if (code === 'WORKER' || code === 'EXIT') {
     return {
       status: 500,
-      error: 'Không dựng được bản bảo vệ cho tệp này — thử mức bảo vệ thấp hơn hoặc kiểm tra cú pháp script.'
+      error: 'Không dựng được bản bảo vệ cho tệp này' + (msg ? ': ' + msg : ' — thử mức bảo vệ thấp hơn hoặc kiểm tra cú pháp script.')
     };
   }
-  return { status: 500, error: 'Không dựng được bản bảo vệ cho tệp này' };
+  return { status: 500, error: 'Không dựng được bản bảo vệ cho tệp này' + (msg ? ': ' + msg : '') };
 }
 
 function makeServer(overrides) {
@@ -236,15 +271,30 @@ function makeServer(overrides) {
     maxMemMb: DEFAULT_MAX_MEM_MB,
     timeoutSec: DEFAULT_TIMEOUT_SEC
   }, overrides || {});
-  const maxBodyBytes = Math.round(cfg.maxBodyMb * 1024 * 1024);
+  const maxBodyBytes = IS_VERCEL && !(overrides && overrides.maxBodyMb)
+    ? MAX_INPUT_BYTES
+    : Math.round(cfg.maxBodyMb * 1024 * 1024);
+  const maxRequestBytes = IS_VERCEL && !(overrides && overrides.maxBodyMb)
+    ? MAX_REQUEST_BYTES
+    : maxBodyBytes;
 
   async function handle(req, res) {
-    const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
+    let url;
+    try {
+      url = new URL(req.url || '/', 'http://' + (req.headers.host || 'localhost'));
+    } catch (e) {
+      return sendJson(res, 400, { error: 'URL không hợp lệ' });
+    }
 
     if (url.pathname === '/api/info') {
-      return sendJson(res, 200, {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        return sendJson(res, 405, { error: 'method not allowed' });
+      }
+      const infoPayload = {
         version: VERSION,
+        runtime: IS_VERCEL ? 'vercel' : 'local',
         maxBody: maxBodyBytes,
+        maxRequestBytes,
         levels: LEVELS.map(l => ({
           id: l,
           label: PRESETS[l].label,
@@ -258,7 +308,17 @@ function makeServer(overrides) {
             hookGuard: PRESETS[l].hookGuard
           }
         }))
-      });
+      };
+      if (req.method === 'HEAD') {
+        const b = JSON.stringify(infoPayload);
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'content-length': Buffer.byteLength(b),
+          'cache-control': 'no-store'
+        });
+        return res.end();
+      }
+      return sendJson(res, 200, infoPayload);
     }
 
     if (url.pathname === '/api/protect') {
@@ -268,11 +328,11 @@ function makeServer(overrides) {
 
       let raw;
       try {
-        raw = await readBody(req, maxBodyBytes);
+        raw = await readBody(req, maxRequestBytes);
       } catch (e) {
         if (e && e.status === 413) {
           return sendJson(res, 413, {
-            error: 'Tệp quá lớn: giới hạn ' + cfg.maxBodyMb + ' MB. Hãy chia script nhỏ ra.'
+            error: 'Tệp quá lớn: giới hạn ' + formatLimit(maxRequestBytes) + '. Hãy chia script nhỏ ra.'
           });
         }
         return sendJson(res, 400, { error: 'Không đọc được dữ liệu gửi lên' });
@@ -284,35 +344,67 @@ function makeServer(overrides) {
       } catch (e) {
         return sendJson(res, 400, { error: 'JSON không hợp lệ' });
       }
-      if (!payload || typeof payload !== 'object') payload = {};
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) payload = {};
 
       const code = typeof payload.code === 'string' ? payload.code : '';
       if (!code.trim()) return sendJson(res, 400, { error: 'Chưa có mã nguồn để bảo vệ' });
+      if (Buffer.byteLength(code, 'utf8') > maxBodyBytes) {
+        return sendJson(res, 413, {
+          error: 'Tệp quá lớn: giới hạn ' + formatLimit(maxBodyBytes) + '. Hãy chia script nhỏ ra.'
+        });
+      }
       const level = LEVELS.indexOf(payload.level) >= 0 ? payload.level : 'strong';
       const onTamper = ['abort', 'silent', 'poison'].indexOf(payload.onTamper) >= 0 ? payload.onTamper : 'abort';
-      const seed = typeof payload.seed === 'string' && payload.seed.trim() ? payload.seed.trim() : undefined;
+      const seed = (typeof payload.seed === 'string' && payload.seed.trim())
+        ? payload.seed.trim()
+        : (typeof payload.seed === 'number' && Number.isFinite(payload.seed) ? String(payload.seed) : undefined);
+      const noCff = !!payload.noCff;
+      const target = typeof payload.target === 'string' && payload.target.trim() ? payload.target.trim() : undefined;
 
-      const job = { code, level, seed, onTamper, diag: !!payload.diag };
+      const job = { code, level, seed, onTamper, diag: !!payload.diag, noCff, target };
 
       let result;
       try {
-        result = await enqueue(() => runProtect(job, cfg));
+        if (IS_VERCEL) {
+          const t0 = process.hrtime.bigint();
+          const built = obfuscate(job.code, {
+            level: job.level,
+            seed: job.seed,
+            onTamper: job.onTamper,
+            diag: job.diag,
+            noCff: job.noCff,
+            target: job.target
+          });
+          result = {
+            ok: true,
+            code: built.code,
+            stats: built.stats,
+            ms: Math.round(Number(process.hrtime.bigint() - t0) / 1e6),
+            manifest: manifestFor(built.stats)
+          };
+        } else {
+          result = await enqueue(() => runProtect(job, cfg));
+        }
       } catch (e) {
         console.error('[vellum] build failed:', e && e.message);
         const p = protectErrorPayload(e, cfg);
         return sendJson(res, p.status, { error: p.error });
       }
 
-      const name = String(payload.filename || 'script.lua')
-        .replace(/[\\/:*?"<>|]/g, '_')
-        .replace(/\.(lua|luau|txt)$/i, '');
-      return sendJson(res, 200, {
+      const responseObj = {
         code: result.code,
-        filename: (name || 'script') + '.protected.lua',
+        filename: sanitizeFilename(payload.filename),
         stats: result.stats,
         ms: result.ms,
         manifest: result.manifest
-      });
+      };
+      if (IS_VERCEL && Buffer.byteLength(JSON.stringify(responseObj), 'utf8') > MAX_RESPONSE_BYTES) {
+        return sendJson(res, 413, {
+          error: 'Bản đã bảo vệ (' + result.stats.outputBytes + ' B, x' + result.stats.ratio +
+            ') vượt quá giới hạn phản hồi 4.5 MB của Vercel. Hãy thử mức bảo vệ thấp hơn hoặc script nhỏ hơn.'
+        });
+      }
+      return sendJson(res, 200, responseObj);
     }
 
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -355,25 +447,12 @@ if (require.main === module) {
     console.log('Vellum Obfuscator v' + VERSION);
     console.log('web ui: http://' + args.host + ':' + args.port);
   });
+  server.makeServer = makeServer;
+  server.parseArgs = parseArgs;
+  module.exports = server;
+} else {
+  const defaultServer = makeServer();
+  defaultServer.makeServer = makeServer;
+  defaultServer.parseArgs = parseArgs;
+  module.exports = defaultServer;
 }
-
-// Plain `node server.js` (and test/server.js, which does
-// `const { makeServer } = require('../server')`) only ever need the named
-// exports below. The module.exports value itself is instead the http.Server
-// instance makeServer() returns, with those same named exports attached to
-// it as properties — an http.Server is a plain object, so this does not
-// change how `require('../server').makeServer` resolves.
-//
-// This is so that IF something points a Vercel Function build directly at
-// this file (which the project's own vercel.json/api/*.js setup does not
-// do — see api/protect.js and api/info.js, the actual Vercel entrypoints),
-// it gets a valid entrypoint instead of @vercel/node's launcher error
-// "Invalid export found in module ... The default export must be a
-// function or server.": that launcher accepts a default export that either
-// is a function, or has a .listen method (i.e. an http.Server). Building
-// this Server here does not bind a port — that only happens if something
-// calls .listen() on it, which require()'ing this file does not do.
-const defaultServer = makeServer();
-defaultServer.makeServer = makeServer;
-defaultServer.parseArgs = parseArgs;
-module.exports = defaultServer;

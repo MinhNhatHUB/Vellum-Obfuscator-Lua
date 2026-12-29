@@ -1,8 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "outputDirectory": "public",
+  "installCommand": "",
+  "buildCommand": "",
   "functions": {
     "api/*.js": {
-      "memory": 1536,
       "maxDuration": 60,
       "excludeFiles": "{test,public}/**"
     }

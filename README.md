@@ -88,26 +88,26 @@ vercel --prod         # deploy production
 Không cần cấu hình gì thêm: `public/` được Vercel phục vụ làm trang tĩnh, `api/info.js`
 và `api/protect.js` trở thành 2 Vercel Function chạy `GET /api/info` và `POST /api/protect`
 (cùng định dạng JSON với `server.js`, nên `public/index.html` chạy y hệt trên cả hai).
-`vercel.json` đã đặt sẵn bộ nhớ (1536 MB) và thời lượng tối đa (60 giây) cho các hàm này.
+`vercel.json` đã cấu hình `framework: null`, `outputDirectory: "public"`, thời lượng tối đa
+60 giây và loại trừ `test/`, `public/` khỏi bundle Function (không gán cứng `memory` để
+tương thích cả gói Hobby lẫn Fluid compute của Vercel).
 
 Khác với `node server.js` chạy cục bộ, nền tảng Vercel tự giới hạn cả phần gửi lên lẫn
 phần trả về của một Function (không streaming) ở mức **4.5 MB**, trước khi code của tool
 chạy — giới hạn này không thể nâng lên bằng cấu hình thường (Hobby/Pro không streaming).
 Vì mức `strong` (flatten CFG + chuỗi theo từng hàm) có thể khiến bản ra lớn gấp tới
-~4.75 lần bản vào (đo thực tế khi sửa lỗi này, xem `lib/vercel-limits.js`), bản triển khai
-trên Vercel giới hạn **mỗi script tối đa 800 KB** — thấp hơn hẳn mức 8 MB của
-`node server.js`. Giao diện web tự đọc giới hạn này qua `/api/info` nên luôn hiển thị
-đúng số, không cần sửa gì ở `public/index.html`. Nếu cần xử lý script lớn hơn 800 KB,
-chạy `node server.js` ở máy cá nhân thay vì bản Vercel.
+~4.75–7.65 lần bản vào tuỳ nội dung (xem `lib/vercel-limits.js`), bản triển khai
+trên Vercel giới hạn **mỗi script tối đa 800 KB** và kiểm tra lại kích thước JSON phản hồi
+ở ngưỡng 4 MiB. Giao diện web tự đọc giới hạn này qua `/api/info` nên luôn hiển thị
+đúng số. Nếu cần xử lý script lớn hơn 800 KB, chạy `node server.js` ở máy cá nhân thay vì bản Vercel.
 
 `api/protect.js` gọi thẳng pipeline (`obfuscate()`), không chạy qua worker thread như
 `server.js` cục bộ — bản worker ban đầu dựng lỗi liên tục trên Vercel thật (có thể do môi
 trường Lambda nạp `lib/protect-worker.js` khác với kết quả trace cục bộ), nên bỏ hẳn worker
-để loại rủi ro đó thay vì dò tiếp. Đổi lại: nếu một lần dựng vượt quá bộ nhớ/thời lượng của
-Function (`vercel.json`), lỗi sẽ là lỗi nền tảng (không phải JSON) thay vì lỗi JSON gọn như
-cũ — trong phạm vi 800 KB/script hiện tại chưa thấy xảy ra. Nếu `/api/protect` báo lỗi, xem
-log Function trên Vercel dashboard: lỗi thật (message của exception) giờ được trả thẳng về
-client trong trường `error`, không còn bị nuốt thành một câu chung chung.
+để loại rủi ro đó. Ngoài ra, `api/protect.js` cũng bọc truy cập `req.body` trong `try/catch`
+và có fallback đọc stream thô, giúp xử lý JSON lỗi hoặc môi trường Node thuần đều trả JSON gọn.
+Nếu `/api/protect` báo lỗi, xem log Function trên Vercel dashboard: lỗi thật (message của
+exception) được trả về client trong trường `error`.
 
 ## 5. Kiểm thử
 
@@ -115,6 +115,8 @@ client trong trường `error`, không còn bị nuốt thành một câu chung 
 npm test                     # parity + đa hình + chống can thiệp + manifest
 node test/stress.js 10       # 10 seed mỗi fixture × mỗi mức
 node test/server.js          # API của web server (không cần Lua runtime)
+node test/vercel.js          # Vercel Functions + vercel.json (không cần Lua runtime)
+node test/edge.js            # edge-case Lua (paren truncation, EOL, setfenv, 200-local, _ENV)
 ```
 
 Bộ test cần một runtime Lua thật, tìm theo thứ tự: `$LUA`, `lua5.4`, `lua5.3`, `lua5.2`,
@@ -137,13 +139,13 @@ lib/codegen.js    AST -> Lua (in dấu ngoặc đầy đủ để không đổi 
 lib/codec.js      mã hoá khối + kiểm tra toàn vẹn
 lib/emit.js       sinh runtime Lua cho container và bảng chuỗi
 lib/build.js      ghép pipeline + manifest
-lib/protect-worker.js  chạy pipeline trong worker thread (giới hạn RAM/thời gian)
+lib/protect-worker.js  chạy pipeline trong worker thread (giới hạn RAM/thời gian cho server.js cục bộ)
 lib/vercel-limits.js  giới hạn kích thước riêng cho bản triển khai Vercel (vì sao khác server.js)
 main.js           CLI
 server.js         web UI cục bộ (node server.js)
 api/info.js       Vercel Function cho GET /api/info
-api/protect.js    Vercel Function cho POST /api/protect (worker thread như server.js)
-vercel.json       cấu hình bộ nhớ/thời lượng Function + loại trừ test/public khỏi bundle
+api/protect.js    Vercel Function cho POST /api/protect (gọi trực tiếp obfuscate(), không worker)
+vercel.json       cấu hình static outputDirectory + maxDuration Function + excludeFiles
 ```
 
 Mỗi lần build, các yếu tố sau đều sinh lại từ seed: bảng chữ cái, hệ số trộn, tên biến,

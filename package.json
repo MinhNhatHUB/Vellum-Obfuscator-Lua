@@ -8,6 +8,9 @@
   },
   "scripts": {
     "test": "node test/run.js",
+    "test:server": "node test/server.js",
+    "test:vercel": "node test/vercel.js",
+    "test:edge": "node test/edge.js",
     "stress": "node test/stress.js 10",
     "web": "node server.js"
   },
