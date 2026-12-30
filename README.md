@@ -1,31 +1,40 @@
-# Vellum Obfuscator v2.0
+# Vellum Obfuscator v3.0
 
-Công cụ bảo vệ script Lua / Luau: đổi tên biến theo scope, mã hoá chuỗi theo ngữ cảnh,
-chia payload thành nhiều khối xáo trộn, làm phẳng luồng điều khiển (CFG flattening),
-kiểm tra toàn vẹn không dùng mốc thời gian, kèm chế độ chẩn đoán cho lúc phát triển.
+Công cụ bảo vệ script **Lua / Luau (Roblox)** thế hệ mới: biên dịch trực tiếp thành **Custom Register VM bytecode** (không dùng `loadstring`/`load`, không tái tạo chuỗi mã nguồn gốc trong bộ nhớ), đa hình theo từng lần build, keyed MAC 2 làn gắn thẳng vào key giải mã, anti-tamper im lặng theo hành vi runtime, và parser `luaparse` nâng cấp đầy đủ cú pháp **Lua 5.4 + Luau**.
 
 Không cần cài thư viện ngoài — chỉ cần Node.js 16+.
 
 ---
 
-## 1. Ba mức bảo vệ
+## 1. Các nâng cấp chính ở v3.0
+
+| Hạng mục | v3.0 |
+| --- | --- |
+| **Lớp bảo vệ logic (VM)** | Chế độ `strong` biên dịch AST thẳng sang **Register VM bytecode** tùy chỉnh — **không dùng `loadstring`/`load`**, chạy trực tiếp trong Roblox `Script` / `LocalScript` / `ModuleScript`. |
+| **Anti-tamper & luồng check** | Probe hành vi runtime (`string.byte`, `string.sub`, `table.concat`, `math.floor`) và keyed MAC cộng thẳng vào `delta` giải mã opcode/key (lệch → sai dữ liệu âm thầm, không còn nhánh `error("", 0)` rời rạc). |
+| **Hằng số & thuật toán** | Ngẫu nhiên hóa theo từng build: bảng chữ cái 64 ký tự, prime modulus (`STREAM_MOD_POOL`), `mul`/`add`/`salt`, chế độ keystream, thứ tự field tuple, thứ tự tham số decoder, và chunkname. |
+| **Đa hình (Polymorphism)** | Xáo trộn opcode ID, thứ tự trường lệnh `[op, a, b, c]`, tag hằng số, layout prototype metadata, phép biến đổi bias/PC-rolling, chế độ dispatch (`bst` / `ifchain`), và chèn `NOP` nhiễu. |
+| **Toàn vẹn dữ liệu** | **Keyed MAC 2 làn** (prime modulus & multiplier riêng biệt + `macSecret`) gắn với seed/key từng block và từng prototype. |
+| **Tương thích runtime** | Tách rõ đường chạy **Luau/Roblox** (`_ENV`, `bit32`, `buffer` fast path, generalized iteration) và **Lua 5.1/LuaJIT/5.4**. |
+| **Fix `luaparse` chuẩn** | Hỗ trợ **Lua 5.4** (`<const>`, `<close>`) và **Luau** (`type`/`export type`, annotation, generics `<T>`, `::` cast, `+=`/`-=`/`*=`/`/=`/`//=`/`%=`/`^=`/`..=`, `continue`, `if..then..else` expr, `` `interp {expr}` ``, `0b...`, `1_000_000`, `@native`). |
+| **Bảo vệ dữ liệu nhạy cảm** | CLI/API tự động cảnh báo nếu phát hiện API key, webhook Discord hoặc password hardcode phía client — khuyến nghị chuyển xác thực/quyền lên server. |
+
+## 2. Ba mức bảo vệ
 
 | Mức | Tên | Lớp được bật |
 | --- | --- | --- |
-| `weak` | Yếu | đổi tên biến + mã hoá chuỗi (một bảng) + container 1 khối |
-| `normal` | Bình thường | + chuỗi chia nhiều bảng, container nhiều khối xáo trộn, checksum từng khối, opaque guard |
-| `strong` | Mạnh mẽ | + chuỗi giải mã theo từng hàm (lazy), CFG flattening, canary chống hook, kiểm tra hình dạng runtime |
+| `weak` | Yếu | đổi tên biến + mã hoá chuỗi + container v3 1 khối (keyed MAC, cipher/field ngẫu nhiên) |
+| `normal` | Bình thường | + chuỗi chia nhiều bảng, container nhiều khối xáo trộn, keyed MAC từng khối, opaque guard |
+| `strong` | Mạnh mẽ (VM) | **Custom Register VM** (không `loadstring`/`load`), opcode xáo trộn, hằng số mã hóa, keyed MAC từng prototype + silent anti-tamper |
 
-Mỗi mức là tập cha của mức dưới, nên chi phí chạy tăng theo bậc đã biết trước.
-
-## 2. Dùng CLI
+## 3. Dùng CLI
 
 ```bash
-node main.js script.lua                       # mặc định: strong, ra script.protected.lua
-node main.js script.lua out.lua --level normal
-node main.js script.lua out.lua --level strong --seed mybuild --stats
-node main.js script.lua out.lua --on-tamper silent
-node main.js script.lua out.lua --diag --manifest
+node main.js script.lua                       # mặc định: strong (VM), ra script.protected.lua
+node main.js script.luau out.luau --target luau --stats
+node main.js script.lua out.lua --level normal --vm
+node main.js script.lua out.lua --level strong --no-vm
+node main.js script.lua out.lua --level strong --seed mybuild --manifest
 ```
 
 Tuỳ chọn:
@@ -33,14 +42,16 @@ Tuỳ chọn:
 ```
 -o, --out <file>        tệp ra (mặc định <input>.protected.lua)
     --level <name>      weak | normal | strong            (mặc định strong)
+    --vm                ép dùng Custom Register VM (không loadstring/load)
+    --no-vm             tắt VM, dùng container v3 đa hình
     --seed <string>     build tái lập được (cùng seed + cùng input = cùng output)
     --on-tamper <mode>  abort | silent | poison           (mặc định abort)
-    --diag              bản dev: lỗi có mã VE2-<MỨC>-CHK / -LOAD / -HOOK
-    --no-cff            tắt CFG flattening (khi cần chẩn đoán)
+    --diag              bản dev: lỗi có mã VE3-<MỨC>-CHK / -LOAD / -HOOK
+    --no-cff            tắt CFG flattening (khi fallback sang container)
     --manifest          ghi thêm <out>.build.json
     --stats             in báo cáo các lớp
     --target <name>     gợi ý cú pháp: lua51..lua55 | luau | luajit | fivem | glua
-    --watermark <text>  giữ để tương thích, bị bỏ qua (v2.0 không còn watermark)
+    --watermark <text>  giữ để tương thích, bị bỏ qua
 ```
 
 Phản ứng khi bị can thiệp:
