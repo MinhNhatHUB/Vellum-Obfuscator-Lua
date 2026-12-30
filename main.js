@@ -13,21 +13,24 @@ Usage:
 Options:
   -o, --out <file>        output file (default: <input>.protected.lua)
       --level <name>      weak | normal | strong        (default: strong)
+      --vm                force custom Register VM bytecode (no loadstring/load)
+      --no-vm             disable VM mode, use v3 polymorphic container
       --seed <string>     reproducible build seed
       --on-tamper <mode>  abort | silent | poison       (default: abort)
       --target <name>     syntax hint: lua51..lua55 | luau | luajit | fivem | glua
-      --watermark <text>  accepted for compatibility, ignored (no watermark in v2)
-      --diag              dev builds: coded errors (VE2-<LEVEL>-CHK / -LOAD / -HOOK)
-      --no-cff            strong level without control-flow flattening
+      --watermark <text>  accepted for compatibility, ignored (no watermark in v3)
+      --diag              dev builds: coded errors (VE3-<LEVEL>-CHK / -LOAD / -HOOK)
+      --no-cff            disable control-flow flattening (container fallback)
       --manifest          write <out>.build.json next to the output
       --stats             print the layer report
   -v, --version           print version
   -h, --help              this help
 
 Levels
-  weak    rename + string protection + single encrypted block   (fastest)
-  normal  + segmented strings + shuffled multi-block container + checksums
-  strong  + per-function lazy strings + CFG flattening + hook canary  (max)
+  weak    rename + encrypted strings + polymorphic single-block MAC container
+  normal  + segmented strings + opaque guards + shuffled multi-block MAC container
+  strong  custom Register VM bytecode (no loadstring/load), shuffled opcodes,
+          encrypted constants, per-proto keyed MAC + silent anti-tamper (default)
 `;
 
 function parseArgs(argv) {
@@ -47,6 +50,8 @@ function parseArgs(argv) {
       case '--target': out.target = need(); break;
       case '--watermark': need(); out.watermarkIgnored = true; break;
       case '--no-watermark': out.watermarkIgnored = true; break;
+      case '--vm': out.vm = true; break;
+      case '--no-vm': out.noVm = true; break;
       case '--diag': out.diag = true; break;
       case '--no-cff': out.noCff = true; break;
       case '--manifest': out.manifest = true; break;
@@ -101,10 +106,12 @@ function main() {
     onTamper: args.onTamper,
     diag: args.diag,
     noCff: args.noCff,
-    target: args.target
+    target: args.target,
+    vm: args.vm,
+    noVm: args.noVm
   });
   if (args.watermarkIgnored) {
-    console.log('note: the watermark layer was removed in v2.0 — flag ignored');
+    console.log('note: the watermark layer was removed — flag ignored');
   }
   const ms = Number(process.hrtime.bigint() - t0) / 1e6;
 
@@ -120,7 +127,7 @@ function main() {
     fs.writeFileSync(outPath + '.build.json', JSON.stringify(manifestFor(res.stats), null, 2), 'utf8');
   }
 
-  console.log('Vellum v' + VERSION + '  ·  level ' + res.stats.level + '  ·  build ' + res.buildId);
+  console.log('Vellum v' + VERSION + '  ·  level ' + res.stats.level + '  ·  mode ' + (res.stats.mode || 'container') + '  ·  build ' + res.buildId);
   console.log('in  ' + inputName + '  (' + res.stats.inputBytes + ' B)');
   console.log('out ' + outPath + '  (' + res.stats.outputBytes + ' B, x' + res.stats.ratio + ')');
   console.log('took ' + ms.toFixed(0) + ' ms');
@@ -128,12 +135,22 @@ function main() {
   if (args.stats) {
     console.log('');
     console.log('layers:');
-    console.log('  rename locals      ' + (res.stats.layers.rename ? 'yes' : 'no'));
-    console.log('  string protection  ' + res.stats.layers.strings +
-      '  (' + res.stats.strings + ' constants / ' + res.stats.stringBuckets + ' buckets)');
-    console.log('  opaque guards      ' + (res.stats.layers.opaque ? 'yes' : 'no'));
-    console.log('  cfg flattening     ' + (res.stats.layers.cff ? 'yes' : 'no'));
-    console.log('  container blocks   ' + res.stats.blocks + '  (payload ' + res.stats.payloadBytes + ' B)');
+    if (res.stats.vmUsed && res.stats.vm) {
+      console.log('  vm bytecode        yes  (' + res.stats.vm.protos + ' protos / ' +
+        res.stats.vm.instructions + ' ops / ' + res.stats.vm.constants + ' consts / dispatch ' +
+        res.stats.vm.dispatchMode + ')');
+      console.log('  loadstring/load    none (source never reconstructed in memory)');
+      console.log('  keyed mac          yes (per-proto dual-lane MAC bound to opcode key)');
+      console.log('  anti-tamper        silent key-bound behavioral probe');
+    } else {
+      console.log('  rename locals      ' + (res.stats.layers.rename ? 'yes' : 'no'));
+      console.log('  string protection  ' + res.stats.layers.strings +
+        '  (' + res.stats.strings + ' constants / ' + res.stats.stringBuckets + ' buckets)');
+      console.log('  opaque guards      ' + (res.stats.layers.opaque ? 'yes' : 'no'));
+      console.log('  cfg flattening     ' + (res.stats.layers.cff ? 'yes' : 'no'));
+      console.log('  container blocks   ' + res.stats.blocks + '  (payload ' + res.stats.payloadBytes + ' B)');
+      console.log('  keyed mac          yes (dual-lane MAC + randomized field order)');
+    }
     console.log('  tamper reaction    ' + res.stats.onTamper + (res.stats.diag ? ' + diagnostics' : ''));
     console.log('  parsed as          ' + (res.stats.parsedWith || 'n/a (container only)'));
     if (res.stats.warnings.length) {
