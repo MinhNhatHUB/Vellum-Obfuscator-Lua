@@ -119,9 +119,12 @@ for (const fixture of fixtures) {
     const other = obfuscate(src, { level, seed: 'other-seed-' + base });
     check('output is seed-dependent', other.code !== res.code);
 
-    // tamper: flip a byte in the middle of the file
+    // tamper: flip a byte inside the encrypted payload data (not accidental whitespace)
+    const strMatch = /"([^"\n]{20,})"/.exec(res.code);
     const bytes = Buffer.from(res.code, 'utf8');
-    const mid = Math.floor(bytes.length * 0.55);
+    const mid = strMatch
+      ? strMatch.index + 1 + Math.floor(strMatch[1].length / 2)
+      : Math.floor(bytes.length * 0.55);
     bytes[mid] = bytes[mid] === 0x41 ? 0x42 : 0x41;
     const tamperedPath = writeTmp(base + '.' + level + '.tampered.lua', bytes.toString('utf8'));
     const bad = runFile(tamperedPath, 8000);
