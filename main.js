@@ -12,7 +12,7 @@ Usage:
 
 Options:
   -o, --out <file>        output file (default: <input>.protected.lua)
-      --level <name>      weak | normal | strong        (default: strong)
+      --level <name>      weak | normal | strong | extreme   (default: strong)
       --vm                force custom Register VM bytecode (no loadstring/load)
       --no-vm             disable VM mode, use v3 polymorphic container
       --seed <string>     reproducible build seed
@@ -21,16 +21,19 @@ Options:
       --watermark <text>  accepted for compatibility, ignored (no watermark in v3)
       --diag              dev builds: coded errors (VE3-<LEVEL>-CHK / -LOAD / -HOOK)
       --no-cff            disable control-flow flattening (container fallback)
+      --no-minify         keep the final build pretty-printed (minified by default)
       --manifest          write <out>.build.json next to the output
       --stats             print the layer report
   -v, --version           print version
   -h, --help              this help
 
 Levels
-  weak    rename + encrypted strings + polymorphic single-block MAC container
-  normal  + segmented strings + opaque guards + shuffled multi-block MAC container
-  strong  custom Register VM bytecode (no loadstring/load), shuffled opcodes,
-          encrypted constants, per-proto keyed MAC + silent anti-tamper (default)
+  weak     rename + encrypted strings + polymorphic single-block MAC container
+  normal   + segmented strings + opaque guards + shuffled multi-block MAC container
+  strong   custom Register VM bytecode (no loadstring/load), shuffled opcodes,
+           encrypted constants, per-proto keyed MAC + silent anti-tamper (default)
+  extreme  strong + denser junk-op interleave, smaller/more container blocks,
+           longer output per build; use when size is not a concern
 `;
 
 function parseArgs(argv) {
@@ -54,6 +57,7 @@ function parseArgs(argv) {
       case '--no-vm': out.noVm = true; break;
       case '--diag': out.diag = true; break;
       case '--no-cff': out.noCff = true; break;
+      case '--no-minify': out.minify = false; break;
       case '--manifest': out.manifest = true; break;
       case '--stats': out.stats = true; break;
       case '-v': case '--version': out.version = true; break;
@@ -108,7 +112,8 @@ function main() {
     noCff: args.noCff,
     target: args.target,
     vm: args.vm,
-    noVm: args.noVm
+    noVm: args.noVm,
+    minify: args.minify
   });
   if (args.watermarkIgnored) {
     console.log('note: the watermark layer was removed — flag ignored');
@@ -152,6 +157,12 @@ function main() {
       console.log('  keyed mac          yes (dual-lane MAC + randomized field order)');
     }
     console.log('  tamper reaction    ' + res.stats.onTamper + (res.stats.diag ? ' + diagnostics' : ''));
+    if (res.stats.minify && res.stats.minify.applied) {
+      console.log('  minify             yes (' + res.stats.minify.beforeBytes + ' -> ' +
+        res.stats.minify.afterBytes + ' B)');
+    } else {
+      console.log('  minify             no' + (args.minify === false ? ' (--no-minify)' : ' (skipped, see warnings)'));
+    }
     console.log('  parsed as          ' + (res.stats.parsedWith || 'n/a (container only)'));
     if (res.stats.warnings.length) {
       console.log('');
