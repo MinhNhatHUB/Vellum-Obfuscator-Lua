@@ -1,0 +1,1 @@
+local t = {a=1,b=2} local s=0 for k, v in t do s += v end print(s)

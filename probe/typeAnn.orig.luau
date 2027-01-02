@@ -1,0 +1,1 @@
+local function f(a: number, b: string): number return a + #b end print(f(2, "abc"))

@@ -1,0 +1,1 @@
+local t = {} t.x = 0 t.x += 1 t.x *= 2 t.x -= 3 print(t.x)

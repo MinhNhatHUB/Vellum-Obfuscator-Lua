@@ -1,0 +1,1 @@
+local n = 7 print(`n=${n} end`)

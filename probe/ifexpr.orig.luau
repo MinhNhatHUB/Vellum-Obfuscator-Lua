@@ -1,0 +1,1 @@
+local x = if 1 > 0 then 5 else 9 print(x)
