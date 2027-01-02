@@ -13,6 +13,7 @@ const path = require('path');
 const infoHandler = require('../api/info');
 const protectHandler = require('../api/protect');
 const { MAX_INPUT_BYTES, MAX_REQUEST_BYTES } = require('../lib/vercel-limits');
+const { LEVELS } = require('../lib/presets');
 
 function mockRes() {
   return {
@@ -90,7 +91,8 @@ function httpReq(port, method, reqPath, body) {
   assert.strictEqual(j.runtime, 'vercel');
   assert.strictEqual(j.maxBody, MAX_INPUT_BYTES);
   assert.strictEqual(j.maxRequestBytes, MAX_REQUEST_BYTES);
-  assert.deepStrictEqual(j.levels.map(l => l.id), ['weak', 'normal', 'strong']);
+  assert.deepStrictEqual(j.levels.map(l => l.id), LEVELS);
+  assert.ok(LEVELS.includes('roblox') && LEVELS.includes('bigfile'), 'roblox/bigfile presets exposed');
   pass++;
 
   // 3. api/info rejects POST with 405

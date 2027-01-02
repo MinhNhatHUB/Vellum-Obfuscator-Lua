@@ -199,7 +199,8 @@ ok('strong VM contains zero loadstring/load', !/\bloadstring\b|\bload\s*\(/.test
 ok('polymorphic builds differ completely', b1.code !== b2.code);
 
 // Tamper check on VM bytecode: flipping a byte in the encrypted constant string silently corrupts output
-const m = /"([^"\n]{10,})"/.exec(b1.code);
+const allStr = [...b1.code.matchAll(/"([^"\n]{16,})"/g)].sort((a, b) => b[1].length - a[1].length);
+const m = allStr[0];
 ok('located encrypted string in VM', !!m);
 const tampered = b1.code.slice(0, m.index + 2) +
   (b1.code[m.index + 2] === 'A' ? 'B' : 'A') +
