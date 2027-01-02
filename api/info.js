@@ -69,5 +69,3 @@ module.exports = (req, res) => {
   }
   return sendJson(res, 200, payload);
 };
-  return sendJson(res, 200, payload);
-};
