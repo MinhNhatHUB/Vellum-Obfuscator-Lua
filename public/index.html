@@ -183,6 +183,38 @@
             <span class="desc">Chuỗi giải mã theo từng hàm, làm phẳng CFG, canary chống hook, kiểm tra hình dạng runtime.</span>
           </span>
         </label>
+        <label class="level" data-level="extreme">
+          <input type="radio" name="level" value="extreme">
+          <span class="dot"></span>
+          <span class="txt">
+            <span class="name">Cực đoan</span>
+            <span class="desc">VM ảo hoá bytecode + xáo trộn trạng thái + chống hook nhiều tầng. File to ra đáng kể, chạy chậm hơn.</span>
+          </span>
+        </label>
+        <label class="level" data-level="roblox">
+          <input type="radio" name="level" value="roblox">
+          <span class="dot"></span>
+          <span class="txt">
+            <span class="name">Roblox <span class="pill">Luau</span></span>
+            <span class="desc">Tối ưu riêng cho Luau: VM thân thiện môi trường Roblox, không dùng loadstring/load.</span>
+          </span>
+        </label>
+        <label class="level" data-level="roblox-max">
+          <input type="radio" name="level" value="roblox-max">
+          <span class="dot"></span>
+          <span class="txt">
+            <span class="name">Roblox tối đa</span>
+            <span class="desc">VM Luau + toàn bộ lớp phủ (chia số, khối mồi, canary, chống hook). Cho script Roblox nhạy cảm nhất.</span>
+          </span>
+        </label>
+        <label class="level" data-level="bigfile">
+          <input type="radio" name="level" value="bigfile">
+          <span class="dot"></span>
+          <span class="txt">
+            <span class="name">File nặng</span>
+            <span class="desc">Cho script lớn (vài trăm KB - vài MB): giảm chi phí mã hoá, vẫn giữ VM, kiểm soát kích thước build.</span>
+          </span>
+        </label>
       </div>
 
       <details>
