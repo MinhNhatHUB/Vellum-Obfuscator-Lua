@@ -12,7 +12,7 @@ Usage:
 
 Options:
   -o, --out <file>        output file (default: <input>.protected.lua)
-      --level <name>      weak | normal | strong | extreme   (default: strong)
+      --level <name>      weak | normal | strong | extreme | roblox | roblox-max | bigfile (default: strong)
       --vm                force custom Register VM bytecode (no loadstring/load)
       --no-vm             disable VM mode, use v3 polymorphic container
       --seed <string>     reproducible build seed
